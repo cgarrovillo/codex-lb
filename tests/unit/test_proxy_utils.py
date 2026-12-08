@@ -48343,3 +48343,24 @@ async def test_stream_with_retry_reframes_data_only_delta_frames_after_ttft(monk
     assert chunks[2] == 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"b"}\n\n'
     assert await service.drain_persistence_tasks(timeout_seconds=1)
     assert request_logs.calls[0]["status"] == "success"
+
+
+@pytest.mark.parametrize("code,param,expected", [
+    ("validation_error", None, True),
+    ("validation_error", "input", True),
+    ("validation_error", "tools", False),
+    ("validation_error", "previous_response_id", False),
+    ("invalid_request_error", None, False),
+    ("invalid_request_error", "input", True),
+    ("server_error", "input", False),
+])
+def test_missing_tool_output_validation_envelopes(code, param, expected):
+    assert proxy_service._is_missing_tool_output_error(
+        code=code, param=param, message="No tool output found for function call call_missing_output."
+    ) is expected
+
+
+def test_unrelated_validation_error_is_not_missing_tool_output():
+    assert proxy_service._is_missing_tool_output_error(
+        code="validation_error", param=None, message="Invalid input schema."
+    ) is False
