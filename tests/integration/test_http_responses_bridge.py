@@ -15560,7 +15560,9 @@ async def test_v1_responses_http_bridge_successor_claim_fences_the_retiring_rele
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["/backend-api/codex/responses", "/v1/responses"])
-@pytest.mark.parametrize("code,param", [("validation_error", None), ("validation_error", "input"), ("invalid_request_error", "input")])
+@pytest.mark.parametrize(
+    "code,param", [("validation_error", None), ("validation_error", "input"), ("invalid_request_error", "input")]
+)
 @pytest.mark.parametrize("explicit_anchor", [False, True])
 async def test_http_bridge_missing_output_rejection_recovers_complete_resend(
     async_client, app_instance, monkeypatch, route, code, param, explicit_anchor
@@ -15577,12 +15579,22 @@ async def test_http_bridge_missing_output_rejection_recovers_complete_resend(
             dispatches.append(payload)
             if payload.get("previous_response_id"):
                 self.sent_text.append(text)
-                await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps({
-                    "type": "error", "error": {
-                        "type": "invalid_request_error", "code": code, "param": param,
-                        "message": "No tool output found for function call call_missing_output.",
-                    },
-                })))
+                await self._messages.put(
+                    _FakeUpstreamMessage(
+                        "text",
+                        text=json.dumps(
+                            {
+                                "type": "error",
+                                "error": {
+                                    "type": "invalid_request_error",
+                                    "code": code,
+                                    "param": param,
+                                    "message": "No tool output found for function call call_missing_output.",
+                                },
+                            }
+                        ),
+                    )
+                )
                 return
             await super().send_text(text)
 
@@ -15613,20 +15625,35 @@ async def test_http_bridge_missing_output_rejection_recovers_complete_resend(
     followup = {**base, "input": history}
     if explicit_anchor:
         followup["previous_response_id"] = anchor
-    second = await _collect_sse_events(async_client, route, json_body=followup, headers=headers)
-    assert any(event["type"] in {"response.failed", "error"} for event in second)
+    second = await async_client.post(route, json=followup, headers=headers)
+    assert second.status_code in {200, 502}
+    if second.status_code == 200:
+        second_events = [
+            json.loads(line[6:])
+            for line in second.text.splitlines()
+            if line.startswith("data: ") and line[6:] != "[DONE]"
+        ]
+        assert any(event["type"] in {"response.failed", "error"} for event in second_events)
+    else:
+        assert second.json()["error"]["code"] == "stream_incomplete"
     assert dispatches[1]["previous_response_id"] == anchor
     assert len(dispatches[1]["input"]) < len(history)
     retry_history = history + [{"role": "user", "content": [{"type": "input_text", "text": "Try again."}]}]
-    third = await _collect_sse_events(async_client, route, json_body={**followup, "input": retry_history}, headers=headers)
     if explicit_anchor:
+        third = await async_client.post(route, json={**followup, "input": retry_history}, headers=headers)
+        assert third.status_code == 502
+        assert third.json()["error"]["code"] == "stream_incomplete"
         assert dispatches[-1]["previous_response_id"] == anchor
-        assert not any(event["type"] == "response.completed" for event in third)
     else:
+        third = await _collect_sse_events(
+            async_client, route, json_body={**followup, "input": retry_history}, headers=headers
+        )
         assert any(event["type"] == "response.completed" for event in third), third
         assert dispatches[-1].get("previous_response_id") is None
         assert dispatches[-1]["input"] == retry_history
     other_headers = {"session_id": "missing-output-root", "thread-id": "independent-thread"}
-    other = await _collect_sse_events(async_client, route, json_body={**base, "input": initial_input}, headers=other_headers)
+    other = await _collect_sse_events(
+        async_client, route, json_body={**base, "input": initial_input}, headers=other_headers
+    )
     assert any(event["type"] == "response.completed" for event in other)
     assert dispatches[-1].get("previous_response_id") is None

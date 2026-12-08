@@ -22,6 +22,7 @@ When a missing-tool-output terminal error rejects a proxy-injected anchor that m
 The next complete client resend MUST use the existing quarantine path without the rejected proxy-injected response anchor or stored-prefix trimming.
 This rule MUST NOT quarantine explicit client anchors or a session whose current completed anchor has advanced beyond the rejected anchor.
 Existing API-key settlement, account ownership, and session isolation MUST remain intact.
+An older detached session's completion MUST NOT clear a missing-tool-output quarantine owned by the currently registered session.
 
 #### Scenario: Complete resend recovers after missing tool output
 

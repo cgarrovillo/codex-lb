@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +36,7 @@ _HTTP_BRIDGE_QUARANTINE_MAX_ENTRIES = 1024
 
 _HTTP_BRIDGE_QUARANTINE_WEDGED_REATTACH_REASON = "reattach_missing_response_created"
 _HTTP_BRIDGE_QUARANTINE_REPEATED_EVENTLESS_REASON = "repeated_eventless_timeout"
+_HTTP_BRIDGE_QUARANTINE_MISSING_TOOL_OUTPUT_REASON = "missing_tool_output"
 
 
 @dataclass(slots=True)
@@ -128,6 +130,24 @@ def _quarantine_http_bridge_session(service: Any, session: _HTTPBridgeSession, *
     )
 
 
+def _record_http_bridge_quarantine_missing_tool_output(
+    service: Any,
+    session: _HTTPBridgeSession,
+    request_states: Iterable[_WebSocketRequestState | None],
+) -> None:
+    if service._http_bridge_sessions.get(session.key) is not session:
+        return
+    if not any(
+        request_state is not None
+        and request_state.proxy_injected_previous_response_id
+        and request_state.previous_response_id is not None
+        and request_state.previous_response_id == session.last_completed_response_id
+        for request_state in request_states
+    ):
+        return
+    _quarantine_http_bridge_session(service, session, reason=_HTTP_BRIDGE_QUARANTINE_MISSING_TOOL_OUTPUT_REASON)
+
+
 def _record_http_bridge_quarantine_wedged_pending(
     service: Any,
     session: _HTTPBridgeSession,
@@ -172,6 +192,13 @@ def _record_http_bridge_quarantine_eventless_timeout(service: Any, session: _HTT
 def _clear_http_bridge_quarantine(service: Any, session: _HTTPBridgeSession) -> None:
     """A completed response on this key disproves the wedge; drop all state."""
     registry = _http_bridge_quarantine_registry(service)
+    entry = registry.get(session.key)
+    if (
+        entry is not None
+        and entry.reason == _HTTP_BRIDGE_QUARANTINE_MISSING_TOOL_OUTPUT_REASON
+        and service._http_bridge_sessions.get(session.key) is not session
+    ):
+        return
     session.quarantined = False
     entry = registry.pop(session.key, None)
     if entry is None:

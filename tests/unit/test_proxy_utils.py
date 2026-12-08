@@ -48345,22 +48345,122 @@ async def test_stream_with_retry_reframes_data_only_delta_frames_after_ttft(monk
     assert request_logs.calls[0]["status"] == "success"
 
 
-@pytest.mark.parametrize("code,param,expected", [
-    ("validation_error", None, True),
-    ("validation_error", "input", True),
-    ("validation_error", "tools", False),
-    ("validation_error", "previous_response_id", False),
-    ("invalid_request_error", None, False),
-    ("invalid_request_error", "input", True),
-    ("server_error", "input", False),
-])
+@pytest.mark.parametrize(
+    "code,param,expected",
+    [
+        ("validation_error", None, True),
+        ("validation_error", "input", True),
+        ("validation_error", "tools", False),
+        ("validation_error", "previous_response_id", False),
+        ("invalid_request_error", None, False),
+        ("invalid_request_error", "input", True),
+        ("server_error", "input", False),
+    ],
+)
 def test_missing_tool_output_validation_envelopes(code, param, expected):
-    assert proxy_service._is_missing_tool_output_error(
-        code=code, param=param, message="No tool output found for function call call_missing_output."
-    ) is expected
+    assert (
+        proxy_service._is_missing_tool_output_error(
+            code=code, param=param, message="No tool output found for function call call_missing_output."
+        )
+        is expected
+    )
 
 
 def test_unrelated_validation_error_is_not_missing_tool_output():
-    assert proxy_service._is_missing_tool_output_error(
-        code="validation_error", param=None, message="Invalid input schema."
-    ) is False
+    assert (
+        proxy_service._is_missing_tool_output_error(
+            code="validation_error", param=None, message="Invalid input schema."
+        )
+        is False
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending_count", [1, 2])
+@pytest.mark.parametrize("state_kind", ["current", "explicit", "newer_anchor", "replacement"])
+async def test_http_bridge_missing_output_settles_requests_and_scopes_quarantine(
+    monkeypatch, pending_count, state_kind
+):
+    from app.modules.proxy._service.http_bridge import quarantine as quarantine_module
+
+    service = proxy_service.ProxyService(_repo_factory(_RequestLogsRecorder()))
+    finalize = AsyncMock()
+    handle_error = AsyncMock()
+    monkeypatch.setattr(service, "_finalize_websocket_request_state", finalize)
+    monkeypatch.setattr(service, "_handle_stream_error", handle_error)
+    account = _make_account("acc_missing_output_scope")
+    requests = [
+        proxy_service._WebSocketRequestState(
+            request_id=f"req_missing_output_scope_{index}",
+            model="gpt-5.1",
+            service_tier=None,
+            reasoning_effort=None,
+            api_key_reservation=None,
+            started_at=0.0,
+            awaiting_response_created=True,
+            event_queue=asyncio.Queue(),
+            transport="http",
+            previous_response_id="resp_denied",
+            proxy_injected_previous_response_id=state_kind != "explicit",
+            request_text='{"type":"response.create","previous_response_id":"resp_denied"}',
+        )
+        for index in range(pending_count)
+    ]
+    session = proxy_service._HTTPBridgeSession(
+        key=proxy_service._HTTPBridgeSessionKey("thread_header", "missing-output-scope", None),
+        headers={},
+        affinity=proxy_service._AffinityPolicy(),
+        request_model="gpt-5.1",
+        account=account,
+        upstream=AsyncMock(),
+        upstream_control=proxy_service._WebSocketUpstreamControl(),
+        pending_requests=deque(requests),
+        pending_lock=anyio.Lock(),
+        response_create_gate=asyncio.Semaphore(2),
+        queued_request_count=pending_count,
+        last_used_at=0.0,
+        idle_ttl_seconds=30.0,
+        last_completed_response_id="resp_newer" if state_kind == "newer_anchor" else "resp_denied",
+    )
+    cast(Any, session.upstream).archive_received = MagicMock()
+    service._http_bridge_sessions[session.key] = session
+    if state_kind == "replacement":
+        from dataclasses import replace
+
+        service._http_bridge_sessions[session.key] = replace(session, last_completed_response_id="resp_replacement")
+    await service._process_http_bridge_upstream_text(
+        session,
+        json.dumps(
+            {
+                "type": "error",
+                "error": {
+                    "code": "validation_error",
+                    "type": "invalid_request_error",
+                    "param": None,
+                    "message": "No tool output found for function call call_missing_output.",
+                },
+            }
+        ),
+    )
+    await service.drain_persistence_tasks(timeout_seconds=5.0)
+    assert not session.pending_requests
+    assert finalize.await_count == pending_count
+    assert {id(call.args[0]) for call in finalize.await_args_list} == {id(request) for request in requests}
+    handle_error.assert_not_awaited()
+    assert quarantine_module._http_bridge_session_key_quarantined(service, session.key) is (state_kind == "current")
+    if state_kind == "current":
+        from dataclasses import replace
+
+        old_session = replace(session, last_completed_response_id="resp_old_completion")
+        quarantine_module._clear_http_bridge_quarantine(service, old_session)
+        assert quarantine_module._http_bridge_session_key_quarantined(service, session.key) is True
+        quarantine_module._clear_http_bridge_quarantine(service, session)
+        assert quarantine_module._http_bridge_session_key_quarantined(service, session.key) is False
+    for request in requests:
+        assert request.event_queue is not None
+        block = await asyncio.wait_for(request.event_queue.get(), timeout=1.0)
+        assert block is not None
+        event = parse_sse_data_json(block)
+        assert event["type"] == "response.failed"
+        assert event["response"]["error"]["code"] == "stream_incomplete"
+        assert await asyncio.wait_for(request.event_queue.get(), timeout=1.0) is None

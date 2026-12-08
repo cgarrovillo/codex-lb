@@ -2163,7 +2163,10 @@ def _is_missing_tool_output_error(
     param: str | None,
     message: str | None,
 ) -> bool:
-    if code != "invalid_request_error" or param != "input":
+    if code == "validation_error":
+        if param is not None and param != "input":
+            return False
+    elif code != "invalid_request_error" or param != "input":
         return False
     return _is_missing_tool_output_message(message)
 

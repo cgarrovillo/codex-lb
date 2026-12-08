@@ -73,6 +73,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
 from app.modules.proxy._service.http_bridge.quarantine import (
     _clear_http_bridge_quarantine,
     _record_http_bridge_quarantine_eventless_timeout,
+    _record_http_bridge_quarantine_missing_tool_output,
     _record_http_bridge_quarantine_wedged_pending,
 )
 from app.modules.proxy._service.http_bridge.retry_circuit import (
@@ -2011,6 +2012,13 @@ class _HTTPBridgeUpstreamEventsMixin:
                     claimed_request_state.terminal_settlement_phase = "claimed"
                     if claimed_request_state not in claimed_terminal_request_states:
                         claimed_terminal_request_states.append(claimed_request_state)
+
+        if is_missing_tool_output_event:
+            _record_http_bridge_quarantine_missing_tool_output(
+                self,
+                session,
+                (terminal_request_state, *grouped_previous_response_request_states),
+            )
 
         if len(grouped_previous_response_request_states) > 1:
             session.upstream_control.reconnect_requested = True
