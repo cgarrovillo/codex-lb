@@ -9,7 +9,8 @@
 ## 2. Delivery
 
 - [x] 2.1 Complete focused checks and independent review.
-- [ ] 2.2 Commit and push the correction to the existing fork recovery branch.
-- [ ] 2.3 Prepare a noneditable pinned release without changing the active service.
-- [ ] 2.4 Verify the prepared package under production-data denial.
-- [ ] 2.5 Supply user-controlled activation with preserved data and rollback.
+- [x] 2.2 Commit and push the correction to the existing fork recovery branch.
+- [x] 2.3 Prepare a noneditable pinned release without changing the active service.
+- [x] 2.4 Verify the prepared package under production-data denial.
+- [x] 2.5 Supply user-controlled activation with preserved data and rollback.
+- [ ] 2.6 Confirm user-controlled activation and retry the affected live chat.
