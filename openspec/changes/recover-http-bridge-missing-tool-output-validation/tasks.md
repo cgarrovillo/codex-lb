@@ -13,4 +13,5 @@
 - [x] 2.3 Prepare a noneditable pinned release without changing the active service.
 - [x] 2.4 Verify the prepared package under production-data denial.
 - [x] 2.5 Supply user-controlled activation with preserved data and rollback.
-- [ ] 2.6 Confirm user-controlled activation and retry the affected live chat.
+- [x] 2.6 Activate the verified package after explicit approval and check readiness, account preservation, and live inference.
+- [ ] 2.7 Observe a new turn in the original affected chat to confirm its specific recovery.
